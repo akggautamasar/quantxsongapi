@@ -95,6 +95,59 @@ def audio():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/download')
+def download():
+    """Download audio and stream it directly to the caller (bot)."""
+    video_id = request.args.get('id', '').strip()
+    if not video_id:
+        return jsonify({'error': 'Missing ?id= parameter'}), 400
+
+    url = f'https://www.youtube.com/watch?v={video_id}'
+
+    try:
+        import tempfile, os, re
+
+        opts = {
+            **YDL_OPTS_BASE,
+            'format': 'bestaudio[filesize<45M]/bestaudio[ext=m4a]/bestaudio/best',
+            'outtmpl': os.path.join(tempfile.gettempdir(), '%(id)s.%(ext)s'),
+        }
+
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+
+        ext = info.get('ext', 'm4a')
+        filepath = os.path.join(tempfile.gettempdir(), f"{info['id']}.{ext}")
+
+        if not os.path.exists(filepath):
+            return jsonify({'error': 'Download failed'}), 500
+
+        title = info.get('title', 'audio')
+        safe_title = re.sub(r'[^a-zA-Z0-9 _\-]', '', title).strip() or 'audio'
+        filename = f"{safe_title}.{ext}"
+
+        def generate():
+            with open(filepath, 'rb') as f:
+                while chunk := f.read(8192):
+                    yield chunk
+            os.remove(filepath)
+
+        return Response(
+            generate(),
+            mimetype='audio/mp4',
+            headers={
+                'Content-Disposition': f'attachment; filename="{filename}"',
+                'X-Title': title,
+                'X-Channel': info.get('uploader') or info.get('channel', 'Unknown'),
+                'X-Duration': str(int(info.get('duration') or 0)),
+                'X-Filename': filename,
+            }
+        )
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def fmt_duration(seconds):
     if not seconds:
         return '?'
